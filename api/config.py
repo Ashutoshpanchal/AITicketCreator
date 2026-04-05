@@ -27,8 +27,8 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/aiticketcreator"
 
-    # MCP Server
-    mcp_server_url: str = "http://mcp_server:8001/sse"
+    # Claude (Anthropic) API key for code writer/reviewer/tester agents
+    anthropic_api_key: str = ""
 
     # Langfuse observability
     langfuse_public_key: str = ""

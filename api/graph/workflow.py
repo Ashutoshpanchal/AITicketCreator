@@ -1,6 +1,5 @@
-"""LangGraph workflow for AI ticket creation pipeline."""
+"""LangGraph workflow for the AI ticket creation pipeline."""
 
-import functools
 import logging
 from typing import Any
 
@@ -14,14 +13,10 @@ from api.graph.nodes.push_node import push_node
 from api.graph.nodes.retry_node import retry_node
 from api.graph.nodes.validator_node import validator_node
 from api.graph.state import ProjectState
-from api.mcp_client import MCPClient
 
 logger = logging.getLogger(__name__)
 
-# Maximum number of breakdown/validation retry cycles
 _MAX_VALIDATION_RETRIES = 3
-
-# Maximum number of push retry cycles
 _MAX_PUSH_RETRIES = 3
 
 
@@ -32,8 +27,10 @@ def _route_after_planner(state: ProjectState) -> str:
         state: Current workflow state.
 
     Returns:
-        'clarify' if clarification needed, 'breakdown' otherwise.
+        END for duplicates, 'clarify' if clarification needed, 'breakdown' otherwise.
     """
+    if state.get("status") == "duplicate":
+        return END
     if state.get("needs_clarification"):
         return "clarify"
     return "breakdown"
@@ -46,7 +43,7 @@ def _route_after_validator(state: ProjectState) -> str:
         state: Current workflow state.
 
     Returns:
-        'breakdown' if errors exist and retries remain, 'diff' otherwise.
+        'breakdown' if errors remain and retries available, 'diff' otherwise.
     """
     errors = state.get("validation_errors") or []
     retry_count = state.get("retry_count", 0)
@@ -101,41 +98,40 @@ def _route_after_retry(state: ProjectState) -> str:
     return "push"
 
 
-def build_workflow(mcp_client: MCPClient) -> Any:
+def build_workflow() -> Any:
     """Build and compile the LangGraph workflow for the ticket creation pipeline.
 
-    The workflow follows this flow:
-        planner -> (needs_clarification?) -> clarify -> planner
+    Pipeline flow:
+        planner -> (duplicate?) -> END
+                -> (needs_clarification?) -> clarify -> planner
                 -> breakdown -> validator -> (errors?) -> breakdown (max 3x)
                 -> diff -> (no net new?) -> END
                 -> push -> (failed?) -> retry -> (max retries?) -> END
                                               -> push
 
-    Args:
-        mcp_client: MCP client instance to inject into all node functions.
+    Code write/review/test is handled by standalone Claude Agent SDK agents
+    (api/agents/code_writer.py, code_reviewer.py, code_tester.py) invoked
+    outside this graph.
 
     Returns:
-        Compiled LangGraph StateGraph ready for invocation.
+        Compiled LangGraph StateGraph ready for async invocation.
     """
     graph = StateGraph(ProjectState)
 
-    # Wrap each node function with the mcp_client via partial
-    graph.add_node("planner", functools.partial(planner_node, mcp_client=mcp_client))
-    graph.add_node("clarify", functools.partial(clarify_node, mcp_client=mcp_client))
-    graph.add_node("breakdown", functools.partial(breakdown_node, mcp_client=mcp_client))
-    graph.add_node("validator", functools.partial(validator_node, mcp_client=mcp_client))
-    graph.add_node("diff", functools.partial(diff_node, mcp_client=mcp_client))
-    graph.add_node("push", functools.partial(push_node, mcp_client=mcp_client))
-    graph.add_node("retry", functools.partial(retry_node, mcp_client=mcp_client))
+    graph.add_node("planner", planner_node)
+    graph.add_node("clarify", clarify_node)
+    graph.add_node("breakdown", breakdown_node)
+    graph.add_node("validator", validator_node)
+    graph.add_node("diff", diff_node)
+    graph.add_node("push", push_node)
+    graph.add_node("retry", retry_node)
 
-    # Entry point
     graph.set_entry_point("planner")
 
-    # Edges
     graph.add_conditional_edges(
         "planner",
         _route_after_planner,
-        {"clarify": "clarify", "breakdown": "breakdown"},
+        {"clarify": "clarify", "breakdown": "breakdown", END: END},
     )
     graph.add_edge("clarify", "planner")
     graph.add_edge("breakdown", "validator")

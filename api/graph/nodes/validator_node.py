@@ -1,37 +1,27 @@
-"""Validator node - validates tasks for correctness."""
+"""Validator node — validates tasks for correctness."""
 
 import logging
-from typing import Any
 
+from api.agents.validator import run_validator_agent
 from api.graph.state import ProjectState
-from api.mcp_client import MCPClient
 
 logger = logging.getLogger(__name__)
 
 
-async def validator_node(state: ProjectState, mcp_client: MCPClient) -> ProjectState:
-    """Call the validator agent to check tasks for correctness.
-
-    Calls the run_validator_agent MCP tool and updates state with any
-    validation errors found.
+async def validator_node(state: ProjectState) -> ProjectState:
+    """Validate tasks in state for structural correctness.
 
     Args:
         state: Current workflow state.
-        mcp_client: MCP client for calling server tools.
 
     Returns:
         Updated workflow state with validation_errors list populated.
     """
     logger.info("Executing validator_node for planning_id=%s.", state.get("planning_id"))
 
-    from api.config import get_settings
-
-    settings = get_settings()
-    result: dict[str, Any] = await mcp_client.call_tool(
-        "run_validator_agent_tool",
-        {
-            "planning_id": state["planning_id"],
-        },
+    result = await run_validator_agent(
+        planning_id=state["planning_id"],  # type: ignore[arg-type]
+        tasks=state.get("tasks") or [],
     )
 
     validation_errors = result.get("validation_errors", [])
