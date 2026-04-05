@@ -1,0 +1,8 @@
+[MASTER]
+max-line-length=100
+
+[MESSAGES CONTROL]
+disable=C0114,R0903
+
+[FORMAT]
+max-line-length=100
