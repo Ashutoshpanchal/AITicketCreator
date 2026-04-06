@@ -13,7 +13,12 @@ Given a list of tasks (Epic/Story/Task from the planning pipeline), write clean 
    - Choose an appropriate file path matching the project's tech stack (e.g. `src/auth/login.py`)
    - Write implementation code with inline comments explaining non-obvious logic
    - Create the file using the Write tool
-3. After all files are written, output a summary:
+3. After all files are written, run lint/format checks:
+   ```bash
+   ./lfc.sh <file1> <file2> ...
+   ```
+   Fix any issues reported before finishing.
+4. Output a summary:
    ```
    Written:
    - task_id=<id>: <file_path>

@@ -71,8 +71,6 @@ alembic/versions/*.pyc
 
 # Projects data (generated)
 projects/*/failed_tasks.json
-projects/*/status.json
-!projects/sample-project/status.json
 !projects/sample-project/brief.md
 
 # Docker

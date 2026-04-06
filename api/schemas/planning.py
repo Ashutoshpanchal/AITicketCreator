@@ -6,10 +6,15 @@ from pydantic import BaseModel
 
 
 class RunPipelineRequest(BaseModel):
-    """Request body for triggering the planning pipeline."""
+    """Request body for triggering the planning pipeline.
 
-    project_name: str
-    brief_doc: str
+    Both fields are optional. When omitted the API reads
+    ``projects/sample-project/brief.md`` and uses ``sample-project`` as the
+    project name.
+    """
+
+    project_name: Optional[str] = None
+    brief_doc: Optional[str] = None
 
 
 class RunPipelineResponse(BaseModel):

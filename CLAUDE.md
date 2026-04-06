@@ -5,20 +5,23 @@ AI-powered multi-agent pipeline converting project briefs into structured ticket
 
 ## Architecture
 - FastAPI (port 8000): HTTP layer + LangGraph orchestration
-- MCP Server (port 8001): Pure tools, SSE transport
 - PostgreSQL (port 5432): Storage
-- Langfuse (port 3000): Observability
+- ClickHouse (port 8123): Langfuse analytics backend
+- Langfuse (port 3000): LLM observability and tracing
 
 ## Development Commands
 - Start: docker-compose up --build
-- Tests: pytest tests/ -v --cov=api --cov=mcp_server
-- Lint: pylint api/ mcp_server/ --fail-under=8.0
-- Types: mypy api/ mcp_server/ --strict
-- Format: black api/ mcp_server/ && isort api/ mcp_server/
+- Migrations: docker-compose exec api alembic upgrade head
+- Tests: pytest tests/ -v --cov=api
+- Lint: pylint api/ --fail-under=8.0
+- Types: mypy api/ --strict
+- Format: black api/ && isort api/
 
 ## Key Rules
-- Zero business logic in routers — only mcp_client.call_tool() calls
-- No LangGraph inside MCP Server
-- No orchestration in MCP Server — pure tools only
+- Zero business logic in routers — call services/agents directly
+- All LLM calls go through api/agents/llm.py (call_llm)
+- All DB operations go through api/services/db.py
+- All ticket pushes go through api/services/tickets.py
+- LangGraph nodes live in api/graph/nodes/ — no business logic, just orchestration
 - Type hints on every function
 - Docstring on every class and public function

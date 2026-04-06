@@ -1,42 +1,35 @@
 # AITicketCreator
 
 AI-powered multi-agent pipeline that converts plain-text project briefs into structured,
-hierarchical tickets (Epic -> Story -> Task) and pushes them directly to your ticket
+hierarchical tickets (Epic → Story → Task) and pushes them directly to your ticket
 management system (GoodDay, Jira, or Linear).
 
 ## Architecture
 
 ```
-                     ┌─────────────────────┐
-  HTTP :8000         │    FastAPI (api/)    │
-  ──────────────────▶│  LangGraph workflow  │
+  HTTP :8000         ┌─────────────────────┐
+  ──────────────────▶│    FastAPI (api/)    │
+                     │  LangGraph workflow  │
                      │  Background workers  │
-                     └────────┬────────────┘
-                              │ HTTP /tools/
-                     ┌────────▼────────────┐
-  SSE  :8001         │   MCP Server        │
-                     │  (mcp_server/)      │
-                     │  Pure tool layer    │
                      └────────┬────────────┘
                               │ asyncpg
                      ┌────────▼────────────┐
   :5432              │    PostgreSQL        │
                      └─────────────────────┘
                      ┌─────────────────────┐
-  :3000              │    Langfuse          │
-                     │  Observability       │
+  :3000              │    Langfuse          │◀── LLM traces
+                     │  (ClickHouse :8123)  │
                      └─────────────────────┘
 ```
 
 ### Services
 
-| Service     | Port | Description                              |
-|-------------|------|------------------------------------------|
-| FastAPI     | 8000 | HTTP API + LangGraph orchestration       |
-| MCP Server  | 8001 | Pure tool layer, SSE transport           |
-| PostgreSQL  | 5432 | Persistent storage                       |
-| Nginx       | 80   | Reverse proxy to FastAPI                 |
-| Langfuse    | 3000 | AI observability and tracing             |
+| Service     | Port | Description                          |
+|-------------|------|--------------------------------------|
+| FastAPI     | 8000 | HTTP API + LangGraph orchestration   |
+| PostgreSQL  | 5432 | Persistent storage                   |
+| ClickHouse  | 8123 | Langfuse analytics backend           |
+| Langfuse    | 3000 | LLM observability and tracing        |
 
 ### LangGraph Workflow
 
@@ -76,10 +69,18 @@ retry_node
 push_node
 ```
 
+### Code Agents (Claude Agent SDK)
+
+Defined as `.claude/agents/*.md` — invoked via Claude Code, not inside LangGraph:
+
+- `code-writer` — implements features from tickets
+- `code-reviewer` — reviews and scores implementation files
+- `code-tester` — writes pytest unit tests
+
 ## Prerequisites
 
 - Docker and Docker Compose
-- An OpenAI API key (gpt-4o-mini)
+- An OpenAI-compatible API key (OpenAI, NVIDIA NIM, Ollama, etc.)
 - A ticket provider account (GoodDay / Jira / Linear)
 
 ## Setup
@@ -92,10 +93,11 @@ cd AITicketCreator
 cp .env.example .env
 ```
 
-Edit `.env` and fill in your actual values:
+Edit `.env` with your values:
 
 ```dotenv
-OPENAI_API_KEY=sk-your-openai-key
+LLM_API_KEY=sk-your-openai-key
+LLM_MODEL_NAME=gpt-4o-mini
 TICKET_PROVIDER=goodday
 GOODDAY_API_KEY=your-goodday-key
 GOODDAY_PROJECT_ID=your-project-id
@@ -113,23 +115,33 @@ docker-compose up --build
 docker-compose exec api alembic upgrade head
 ```
 
-### 4. Verify services are healthy
+### 4. Set up Langfuse (optional)
 
-```bash
-curl http://localhost:8000/health
-curl http://localhost:8001/health
-```
+1. Open `http://localhost:3000` and create an account
+2. Create a project and copy its public/secret keys into `.env`:
+   ```dotenv
+   LANGFUSE_PUBLIC_KEY=pk-lf-...
+   LANGFUSE_SECRET_KEY=sk-lf-...
+   LANGFUSE_HOST=http://langfuse:3000
+   ```
+3. Restart the api: `docker-compose restart api`
 
 ## Usage
 
-### Trigger the planning pipeline
+### Trigger the pipeline (no body — uses sample-project brief)
 
 ```bash
-curl -X POST http://localhost:8000/api/planning/run \
+curl -X POST http://localhost:8000/api/run
+```
+
+### Trigger with a custom brief
+
+```bash
+curl -X POST http://localhost:8000/api/run \
   -H "Content-Type: application/json" \
   -d '{
     "project_name": "My SaaS Platform",
-    "brief_doc": "Build a modern SaaS platform with user authentication, subscription billing via Stripe, admin dashboard, REST API, email notifications, and deployment on AWS."
+    "brief_doc": "Build a modern SaaS platform with user authentication, subscription billing via Stripe, admin dashboard, REST API, and email notifications."
   }'
 ```
 
@@ -148,7 +160,13 @@ Response:
 curl http://localhost:8000/api/planning/status/{job_id}
 ```
 
-### List tasks for a planning
+### Get planning for a project
+
+```bash
+curl http://localhost:8000/api/planning/{project_name}
+```
+
+### List tasks
 
 ```bash
 curl http://localhost:8000/api/tasks/{planning_id}
@@ -174,73 +192,49 @@ curl http://localhost:8000/api/tasks/failed/{planning_id}
 
 ## Development
 
-### Install dependencies
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-pip install -r requirements-dev.txt
-```
-
 ### Run tests
 
 ```bash
-# All tests with coverage
-pytest tests/ -v --cov=api --cov=mcp_server
-
-# Unit tests only
-pytest tests/unit/ -v
-
-# Integration tests only
-pytest tests/integration/ -v
+pytest tests/ -v --cov=api
 ```
 
 ### Lint and format
 
 ```bash
-# Lint
-pylint api/ mcp_server/ --fail-under=8.0
-
-# Type check
-mypy api/ mcp_server/ --strict
-
-# Format
-black api/ mcp_server/ tests/
-isort api/ mcp_server/ tests/
+pylint api/ --fail-under=8.0
+mypy api/ --strict
+black api/ && isort api/
 ```
 
 ### Run locally without Docker
 
 ```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+
 # Start PostgreSQL separately, then:
-
-# Start MCP Server
-uvicorn mcp_server.server:mcp --host 0.0.0.0 --port 8001
-
-# Start FastAPI
 uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
 ```
 
 ## Configuration Reference
 
-All configuration is done through environment variables (see `.env.example`):
-
-| Variable              | Description                          | Default                         |
-|-----------------------|--------------------------------------|---------------------------------|
-| `TICKET_PROVIDER`     | Provider: goodday/jira/linear        | `goodday`                       |
-| `GOODDAY_API_KEY`     | GoodDay API key                      | -                               |
-| `GOODDAY_PROJECT_ID`  | GoodDay project ID                   | -                               |
-| `JIRA_API_KEY`        | Jira API token                       | -                               |
-| `JIRA_BASE_URL`       | Jira base URL                        | -                               |
-| `JIRA_PROJECT_KEY`    | Jira project key                     | -                               |
-| `LINEAR_API_KEY`      | Linear API key                       | -                               |
-| `LINEAR_TEAM_ID`      | Linear team ID                       | -                               |
-| `DATABASE_URL`        | PostgreSQL connection URL            | `postgresql+asyncpg://...`      |
-| `OPENAI_API_KEY`      | OpenAI API key                       | -                               |
-| `MCP_SERVER_URL`      | MCP server URL for FastAPI           | `http://mcp_server:8001/sse`    |
-| `LANGFUSE_PUBLIC_KEY` | Langfuse public key                  | -                               |
-| `LANGFUSE_SECRET_KEY` | Langfuse secret key                  | -                               |
+| Variable              | Description                        | Default                    |
+|-----------------------|------------------------------------|----------------------------|
+| `TICKET_PROVIDER`     | Provider: goodday/jira/linear      | `goodday`                  |
+| `GOODDAY_API_KEY`     | GoodDay API key                    | -                          |
+| `GOODDAY_PROJECT_ID`  | GoodDay project ID                 | -                          |
+| `JIRA_API_KEY`        | Jira API token                     | -                          |
+| `JIRA_BASE_URL`       | Jira base URL                      | -                          |
+| `JIRA_PROJECT_KEY`    | Jira project key                   | -                          |
+| `LINEAR_API_KEY`      | Linear API key                     | -                          |
+| `LINEAR_TEAM_ID`      | Linear team ID                     | -                          |
+| `DATABASE_URL`        | PostgreSQL connection URL          | `postgresql+asyncpg://...` |
+| `LLM_API_KEY`         | LLM provider API key               | -                          |
+| `LLM_BASE_URL`        | LLM endpoint base URL              | OpenAI default             |
+| `LLM_MODEL_NAME`      | Model identifier                   | `gpt-4o-mini`              |
+| `LANGFUSE_PUBLIC_KEY` | Langfuse public key                | -                          |
+| `LANGFUSE_SECRET_KEY` | Langfuse secret key                | -                          |
+| `LANGFUSE_HOST`       | Langfuse host URL                  | `http://langfuse:3000`     |
 
 ## Switching Ticket Providers
 
@@ -261,30 +255,45 @@ AITicketCreator/
 ├── api/                        # FastAPI application
 │   ├── config.py               # Settings with pydantic-settings
 │   ├── main.py                 # FastAPI entry point
-│   ├── mcp_client.py           # HTTP client for MCP Server
 │   ├── worker.py               # Background pipeline runner
+│   ├── agents/                 # LLM agent logic
+│   │   ├── llm.py              # ModelRouter wrapper + Langfuse tracing
+│   │   ├── planner.py          # Planning agent
+│   │   ├── breakdown.py        # Task breakdown agent
+│   │   ├── validator.py        # Validation agent
+│   │   └── clarify.py          # Clarification agent
 │   ├── graph/                  # LangGraph workflow
 │   │   ├── state.py            # ProjectState TypedDict
 │   │   ├── workflow.py         # Graph construction
 │   │   └── nodes/              # Individual workflow nodes
+│   ├── providers/              # Ticket provider integrations
+│   │   ├── base.py             # Abstract provider interface
+│   │   ├── factory.py          # Provider factory
+│   │   ├── goodday.py
+│   │   ├── jira.py
+│   │   └── linear.py
+│   ├── services/               # Business logic layer
+│   │   ├── db.py               # Database operations
+│   │   └── tickets.py          # Ticket push operations
 │   ├── routers/                # FastAPI route handlers
 │   └── schemas/                # Pydantic request/response models
-├── mcp_server/                 # MCP Tool Server
-│   ├── config.py               # MCPSettings
-│   ├── server.py               # FastMCP server with all tools
-│   ├── providers/              # Ticket provider implementations
-│   └── tools/                  # Pure tool functions
-│       ├── db_tools.py         # Database operations
-│       ├── agent_tools.py      # OpenAI agent operations
-│       └── ticket_tools.py     # Provider push operations
+├── models/                     # LLM model clients
+│   ├── router.py               # ModelRouter (OpenAI / Ollama)
+│   ├── openai_client.py
+│   └── local_client.py
 ├── db/                         # Database layer
 │   ├── models.py               # SQLAlchemy ORM models
 │   └── migrations/             # Alembic migrations
+├── .claude/agents/             # Claude Agent SDK agent definitions
+│   ├── code-writer.md
+│   ├── code-reviewer.md
+│   └── code-tester.md
 ├── tests/                      # Test suite
-│   ├── unit/                   # Unit tests
-│   └── integration/            # Integration tests
-├── nginx/                      # Nginx configuration
-├── projects/                   # Project data directory
+│   ├── unit/
+│   └── integration/
+├── projects/                   # Project brief files
+│   └── sample-project/
+│       └── brief.md
 ├── docker-compose.yml
 ├── requirements.txt
 └── .env.example

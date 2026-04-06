@@ -30,15 +30,15 @@ class Settings(BaseSettings):
     # Claude (Anthropic) API key for code writer/reviewer/tester agents
     anthropic_api_key: str = ""
 
-    # Langfuse observability
-    langfuse_public_key: str = ""
-    langfuse_secret_key: str = ""
-    langfuse_host: str = "http://langfuse:3000"
-
     # LLM (any OpenAI-compatible endpoint — OpenAI, NVIDIA, etc.)
     llm_api_key: str = ""
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model_name: str = "gpt-4o-mini"
+
+    # Langfuse observability
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_host: str = "https://cloud.langfuse.com"
 
     # App settings
     app_name: str = "AITicketCreator"

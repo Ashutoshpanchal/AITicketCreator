@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Optional
 
 from sqlalchemy import (
     ARRAY,
@@ -129,7 +129,10 @@ class Task(Base):
         "TaskAssignment", back_populates="task", cascade="all, delete-orphan"
     )
     children: Mapped[list["Task"]] = relationship(
-        "Task", foreign_keys=[parent_id], backref="parent"
+        "Task", foreign_keys=[parent_id], back_populates="parent"
+    )
+    parent: Mapped[Optional["Task"]] = relationship(
+        "Task", foreign_keys=[parent_id], back_populates="children", remote_side="Task.id"
     )
 
     __table_args__ = (
